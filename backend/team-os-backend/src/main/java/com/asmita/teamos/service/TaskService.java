@@ -14,10 +14,12 @@ import org.springframework.web.server.ResponseStatusException;
 import com.asmita.teamos.dto.TaskRequest;
 import com.asmita.teamos.dto.TaskUpdateRequest;
 import com.asmita.teamos.dto.TaskResponse;
+import com.asmita.teamos.entity.Activity;
 import com.asmita.teamos.entity.Task;
 import com.asmita.teamos.entity.User;
 import com.asmita.teamos.entity.Workspace;
 import com.asmita.teamos.entity.WorkspaceMember;
+import com.asmita.teamos.repository.ActivityRepository;
 import com.asmita.teamos.repository.TaskRepository;
 import com.asmita.teamos.repository.UserRepository;
 import com.asmita.teamos.repository.WorkspaceRepository;
@@ -30,6 +32,7 @@ public class TaskService {
     private final WorkspaceRepository workspaceRepository;
     private final UserRepository userRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
+    private final ActivityRepository activityRepository;
 
     private static final Set<String> VALID_STATUSES =
             Set.of("TODO", "IN_PROGRESS", "COMPLETED");
@@ -41,15 +44,18 @@ public class TaskService {
             TaskRepository taskRepository,
             WorkspaceRepository workspaceRepository,
             UserRepository userRepository,
-            WorkspaceMemberRepository workspaceMemberRepository) {
+            WorkspaceMemberRepository workspaceMemberRepository,
+            ActivityRepository activityRepository) {
 
         this.taskRepository = taskRepository;
         this.workspaceRepository = workspaceRepository;
         this.userRepository = userRepository;
         this.workspaceMemberRepository = workspaceMemberRepository;
+        this.activityRepository = activityRepository;
     }
 
     // CREATE TASK
+    @Transactional
     public TaskResponse createTask(
             String requesterEmail,
             Long workspaceId,
@@ -86,7 +92,16 @@ public class TaskService {
         task.setWorkspace(workspace);
         task.setCreatedBy(requester);
 
-        return mapToResponse(taskRepository.save(task));
+        Task savedTask = taskRepository.save(task);
+
+        saveActivity(
+                "TASK_CREATED",
+                requester.getFullName() + " created task: " + savedTask.getTitle(),
+                workspace,
+                requester
+        );
+
+        return mapToResponse(savedTask);
     }
 
     // UPDATE TASK DETAILS
@@ -124,7 +139,16 @@ public class TaskService {
         task.setPriority(priority);
         task.setDueDate(request.getDueDate());
 
-        return mapToResponse(taskRepository.save(task));
+        Task savedTask = taskRepository.save(task);
+
+        saveActivity(
+                "TASK_UPDATED",
+                requester.getFullName() + " updated task: " + savedTask.getTitle(),
+                workspace,
+                requester
+        );
+
+        return mapToResponse(savedTask);
     }
 
     // GET WORKSPACE TASKS
@@ -241,7 +265,6 @@ public class TaskService {
                 .toList();
     }
 
-
     // GET MY ASSIGNED TASKS
     @Transactional(readOnly = true)
     public List<TaskResponse> getMyAssignedTasks(
@@ -301,7 +324,18 @@ public class TaskService {
 
         task.setAssignedTo(assignedUser);
 
-        return mapToResponse(taskRepository.save(task));
+        Task savedTask = taskRepository.save(task);
+
+        saveActivity(
+                "TASK_ASSIGNED",
+                requester.getFullName() + " assigned task: "
+                        + savedTask.getTitle() + " to "
+                        + assignedUser.getFullName(),
+                workspace,
+                requester
+        );
+
+        return mapToResponse(savedTask);
     }
 
     // UPDATE TASK STATUS
@@ -346,9 +380,24 @@ public class TaskService {
                     "You are not allowed to update this task");
         }
 
+        String oldStatus = task.getStatus();
+
         task.setStatus(status);
 
-        return mapToResponse(taskRepository.save(task));
+        Task savedTask = taskRepository.save(task);
+
+        if (!status.equals(oldStatus)) {
+            saveActivity(
+                    "TASK_STATUS_CHANGED",
+                    requester.getFullName() + " changed status of task: "
+                            + savedTask.getTitle() + " from "
+                            + oldStatus + " to " + status,
+                    workspace,
+                    requester
+            );
+        }
+
+        return mapToResponse(savedTask);
     }
 
     // DELETE TASK
@@ -370,7 +419,33 @@ public class TaskService {
                     "Only workspace owner or admin can delete tasks");
         }
 
+        String taskTitle = task.getTitle();
+
+        saveActivity(
+                "TASK_DELETED",
+                requester.getFullName() + " deleted task: " + taskTitle,
+                workspace,
+                requester
+        );
+
         taskRepository.delete(task);
+    }
+
+    // SAVE ACTIVITY
+    private void saveActivity(
+            String action,
+            String description,
+            Workspace workspace,
+            User performedBy) {
+
+        Activity activity = new Activity();
+
+        activity.setAction(action);
+        activity.setDescription(description);
+        activity.setWorkspace(workspace);
+        activity.setPerformedBy(performedBy);
+
+        activityRepository.save(activity);
     }
 
     // CHECK WORKSPACE ACCESS
